@@ -1,3 +1,10 @@
+/**
+ * @module rateLimit
+ * In-memory IP-based rate limiter.
+ * Limits each client to MAX_REQUESTS per WINDOW_MS to prevent API abuse.
+ * The store resets on server restart — swap for a Redis store in production.
+ */
+
 interface RateLimitEntry {
   count: number;
   resetAt: number;
@@ -14,6 +21,10 @@ export interface RateLimitResult {
   retryAfter?: number;
 }
 
+/**
+ * Checks whether the given IP address is within the allowed request budget.
+ * Increments the counter on each call; resets after the window expires.
+ */
 export function checkRateLimit(ip: string): RateLimitResult {
   const now = Date.now();
   const entry = store.get(ip);

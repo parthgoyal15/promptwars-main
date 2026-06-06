@@ -1,14 +1,28 @@
+import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { WellnessForm } from "@/components/WellnessForm";
 import { WellnessResult } from "@/components/WellnessResult";
-import type { GeminiResponse, BurnoutLevel } from "@/lib/schemas";
+import { MoodHistory } from "@/components/MoodHistory";
+import type { GeminiResponse, BurnoutLevel, WellnessEntry } from "@/lib/schemas";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
+
 vi.mock("@/lib/utils", () => ({
   getEntries: vi.fn(() => []),
   saveEntry: vi.fn(),
+}));
+
+/** Make next/dynamic behave synchronously via React.lazy + Suspense. */
+vi.mock("next/dynamic", () => ({
+  default: (loader: () => Promise<{ default: React.ComponentType<Record<string, unknown>> }>) => {
+    const Lazy = React.lazy(loader);
+    function DynamicWrapper(props: Record<string, unknown>) {
+      return React.createElement(React.Suspense, { fallback: null }, React.createElement(Lazy, props));
+    }
+    return DynamicWrapper;
+  },
 }));
 
 const mockFetch = vi.fn();
@@ -156,13 +170,15 @@ describe("WellnessForm", () => {
 
     expect(screen.getByRole("button", { name: /getting guidance/i })).toBeDisabled();
 
-    resolvePromise(new Response(JSON.stringify(validApiResponse), { status: 200 }));
+    // Resolve the pending fetch inside act() so React flushes all state updates
+    await act(async () => {
+      resolvePromise(new Response(JSON.stringify(validApiResponse), { status: 200 }));
+      await Promise.resolve();
+    });
   });
 
   it("shows error message on API failure", async () => {
-    mockFetch.mockReturnValue(
-      makeErrorResponse({ error: "Invalid input." }, 400),
-    );
+    mockFetch.mockReturnValue(makeErrorResponse({ error: "Invalid input." }, 400));
 
     const user = userEvent.setup();
     render(<WellnessForm />);
@@ -236,7 +252,6 @@ describe("WellnessForm", () => {
 
     expect(screen.getByText(/stress 3\/10/i)).toBeInTheDocument();
 
-    // Reset mock back to empty for other tests
     vi.mocked(getEntries).mockReturnValue([]);
   });
 });
@@ -292,9 +307,53 @@ describe("WellnessResult", () => {
       <WellnessResult result={result} burnoutLevel={"Low" as BurnoutLevel} />,
     );
     const scoreBar = within(container).getByRole("meter");
-    expect(scoreBar).toHaveAttribute(
-      "aria-label",
-      "Wellness score: 72 out of 100",
-    );
+    expect(scoreBar).toHaveAttribute("aria-label", "Wellness score: 72 out of 100");
+  });
+});
+
+// ─── MoodHistory Tests ────────────────────────────────────────────────────────
+
+describe("MoodHistory", () => {
+  const entry: WellnessEntry = {
+    id: "550e8400-e29b-41d4-a716-446655440000",
+    timestamp: "2024-03-15T10:00:00.000Z",
+    mood: "stressed",
+    stressLevel: 7,
+    triggers: ["exams"],
+    result: {
+      wellnessScore: 55,
+      message: "Keep going.",
+      studyTip: "Break tasks down.",
+      wellnessRecommendation: "Rest well tonight.",
+    },
+    burnoutLevel: "Medium",
+  };
+
+  it("renders nothing when entries list is empty", () => {
+    const { container } = render(<MoodHistory entries={[]} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("renders a list when entries are present", () => {
+    render(<MoodHistory entries={[entry]} />);
+    expect(screen.getByRole("list", { name: /mood history entries/i })).toBeInTheDocument();
+  });
+
+  it("displays mood, stress level, and date for each entry", () => {
+    render(<MoodHistory entries={[entry]} />);
+    expect(screen.getByText(/stressed/i)).toBeInTheDocument();
+    expect(screen.getByText(/stress 7\/10/i)).toBeInTheDocument();
+  });
+
+  it("renders multiple entries", () => {
+    const second: WellnessEntry = {
+      ...entry,
+      id: "550e8400-e29b-41d4-a716-446655440001",
+      mood: "happy",
+      stressLevel: 2,
+      burnoutLevel: "Low",
+    };
+    render(<MoodHistory entries={[entry, second]} />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
   });
 });

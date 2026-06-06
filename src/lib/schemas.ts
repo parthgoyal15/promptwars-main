@@ -1,3 +1,8 @@
+/**
+ * @module schemas
+ * Centralised Zod schemas and TypeScript types for the wellness tracker.
+ * All runtime validation — request, Gemini response, and storage — lives here.
+ */
 import { z } from "zod";
 
 export const MOODS = ["happy", "okay", "sad", "stressed", "overwhelmed"] as const;

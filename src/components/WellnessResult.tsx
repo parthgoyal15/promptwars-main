@@ -1,17 +1,20 @@
+import { memo } from "react";
 import type { BurnoutLevel, GeminiResponse } from "@/lib/schemas";
-
-const BURNOUT_STYLES: Record<BurnoutLevel, string> = {
-  Low: "bg-green-100 text-green-800",
-  Medium: "bg-yellow-100 text-yellow-800",
-  High: "bg-red-100 text-red-800",
-};
+import { BURNOUT_STYLES } from "@/lib/constants";
 
 interface WellnessResultProps {
   result: GeminiResponse;
   burnoutLevel: BurnoutLevel;
 }
 
-export function WellnessResult({ result, burnoutLevel }: WellnessResultProps) {
+/**
+ * Pure display component for the AI-generated wellness response.
+ * Wrapped with React.memo — only re-renders when props change.
+ */
+export const WellnessResult = memo(function WellnessResult({
+  result,
+  burnoutLevel,
+}: WellnessResultProps) {
   return (
     <section
       aria-label="Wellness guidance"
@@ -69,4 +72,4 @@ export function WellnessResult({ result, burnoutLevel }: WellnessResultProps) {
       </p>
     </section>
   );
-}
+});

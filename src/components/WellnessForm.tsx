@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   MOODS,
   TRIGGERS,
@@ -10,45 +11,42 @@ import {
   type Trigger,
   type WellnessEntry,
 } from "@/lib/schemas";
+import { MOOD_LABELS, TRIGGER_LABELS } from "@/lib/constants";
 import { getEntries, saveEntry } from "@/lib/utils";
-import { WellnessResult } from "./WellnessResult";
+import { MoodHistory } from "./MoodHistory";
 
-const MOOD_LABELS: Record<Mood, string> = {
-  happy: "😊 Happy",
-  okay: "😐 Okay",
-  sad: "😢 Sad",
-  stressed: "😰 Stressed",
-  overwhelmed: "😵 Overwhelmed",
-};
+/** Lazy-loaded — only fetched after a successful API response. */
+const WellnessResult = dynamic(
+  () => import("./WellnessResult").then((m) => ({ default: m.WellnessResult })),
+  { ssr: false },
+);
 
-const TRIGGER_LABELS: Record<Trigger, string> = {
-  exams: "Exams",
-  results: "Results",
-  family_pressure: "Family Pressure",
-  time_management: "Time Management",
-  competition: "Competition",
-  sleep_issues: "Sleep Issues",
-};
+/** Extracts a safe error message from an unknown API response body. */
+function extractErrorMessage(data: unknown): string {
+  if (data && typeof data === "object" && "error" in data && typeof data.error === "string") {
+    return data.error;
+  }
+  return "Something went wrong. Please try again.";
+}
 
-function MoodHistory({ entries }: { entries: WellnessEntry[] }) {
-  if (entries.length === 0) return null;
-  return (
-    <section aria-label="Recent mood history" className="mt-8">
-      <h2 className="mb-3 text-base font-semibold text-gray-800">Recent Entries</h2>
-      <ol className="space-y-2" aria-label="Mood history entries">
-        {entries.map((e) => (
-          <li
-            key={e.id}
-            className="flex items-center justify-between rounded-md bg-white px-4 py-2 text-sm shadow-sm"
-          >
-            <span className="font-medium capitalize text-gray-700">{e.mood}</span>
-            <span className="text-gray-500">Stress {e.stressLevel}/10</span>
-            <span className="text-gray-400">{new Date(e.timestamp).toLocaleDateString()}</span>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
+/** Builds the localStorage entry after a successful API call. */
+function buildEntry(
+  mood: Mood,
+  stressLevel: number,
+  triggers: Trigger[],
+  reflection: string,
+  response: ApiResponse,
+): WellnessEntry {
+  return {
+    id: crypto.randomUUID(),
+    timestamp: new Date().toISOString(),
+    mood,
+    stressLevel,
+    triggers,
+    reflection: reflection || undefined,
+    result: response.result,
+    burnoutLevel: response.burnoutLevel,
+  };
 }
 
 export function WellnessForm() {
@@ -61,62 +59,76 @@ export function WellnessForm() {
   const [response, setResponse] = useState<ApiResponse | null>(null);
   const [history, setHistory] = useState<WellnessEntry[]>([]);
 
+  /** Ref used to move focus to the result section for screen-reader users. */
+  const resultRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     setHistory(getEntries());
   }, []);
 
-  function toggleTrigger(trigger: Trigger) {
+  /** O(1) membership check — avoids re-creating a Set on every render pass. */
+  const triggersSet = useMemo(() => new Set(triggers), [triggers]);
+
+  const handleMoodChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    setMood(e.target.value as Mood);
+  }, []);
+
+  const handleStressChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    setStressLevel(Number(e.target.value));
+  }, []);
+
+  const handleReflectionChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setReflection(e.target.value);
+  }, []);
+
+  const handleTriggerChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const trigger = e.target.value as Trigger;
     setTriggers((prev) =>
       prev.includes(trigger) ? prev.filter((t) => t !== trigger) : [...prev, trigger],
     );
-  }
+  }, []);
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setIsLoading(true);
-    setError(null);
-    setResponse(null);
+  const handleSubmit = useCallback(
+    async (e: React.FormEvent<HTMLFormElement>) => {
+      e.preventDefault();
+      setIsLoading(true);
+      setError(null);
+      setResponse(null);
 
-    try {
-      const res = await fetch("/api/wellness", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mood, stressLevel, triggers, reflection: reflection || undefined }),
-      });
+      try {
+        const res = await fetch("/api/wellness", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mood,
+            stressLevel,
+            triggers,
+            reflection: reflection || undefined,
+          }),
+        });
 
-      const data: unknown = await res.json();
+        const data: unknown = await res.json();
 
-      if (!res.ok) {
-        const msg =
-          data && typeof data === "object" && "error" in data && typeof data.error === "string"
-            ? data.error
-            : "Something went wrong. Please try again.";
-        setError(msg);
-        return;
+        if (!res.ok) {
+          setError(extractErrorMessage(data));
+          return;
+        }
+
+        const parsed = ApiResponseSchema.parse(data);
+        setResponse(parsed);
+        saveEntry(buildEntry(mood, stressLevel, triggers, reflection, parsed));
+        setHistory(getEntries());
+
+        // Move focus to result for screen-reader announcement
+        requestAnimationFrame(() => resultRef.current?.focus());
+      } catch {
+        setError("Unexpected error. Please check your connection and try again.");
+      } finally {
+        setIsLoading(false);
       }
-
-      const parsed = ApiResponseSchema.parse(data);
-      setResponse(parsed);
-
-      const entry: WellnessEntry = {
-        id: crypto.randomUUID(),
-        timestamp: new Date().toISOString(),
-        mood,
-        stressLevel,
-        triggers,
-        reflection: reflection || undefined,
-        result: parsed.result,
-        burnoutLevel: parsed.burnoutLevel,
-      };
-
-      saveEntry(entry);
-      setHistory(getEntries());
-    } catch {
-      setError("Unexpected error. Please check your connection and try again.");
-    } finally {
-      setIsLoading(false);
-    }
-  }
+    },
+    [mood, stressLevel, triggers, reflection],
+  );
 
   return (
     <>
@@ -147,7 +159,7 @@ export function WellnessForm() {
                   name="mood"
                   value={m}
                   checked={mood === m}
-                  onChange={() => setMood(m)}
+                  onChange={handleMoodChange}
                   className="sr-only"
                   aria-label={MOOD_LABELS[m]}
                 />
@@ -172,7 +184,7 @@ export function WellnessForm() {
             max={10}
             step={1}
             value={stressLevel}
-            onChange={(e) => setStressLevel(Number(e.target.value))}
+            onChange={handleStressChange}
             aria-valuemin={1}
             aria-valuemax={10}
             aria-valuenow={stressLevel}
@@ -196,15 +208,16 @@ export function WellnessForm() {
               <label
                 key={t}
                 className={`cursor-pointer rounded-full border px-3 py-1 text-sm transition-colors focus-within:ring-2 focus-within:ring-blue-500 ${
-                  triggers.includes(t)
+                  triggersSet.has(t)
                     ? "border-blue-500 bg-blue-50 font-medium text-blue-700"
                     : "border-gray-300 text-gray-600 hover:border-gray-400"
                 }`}
               >
                 <input
                   type="checkbox"
-                  checked={triggers.includes(t)}
-                  onChange={() => toggleTrigger(t)}
+                  value={t}
+                  checked={triggersSet.has(t)}
+                  onChange={handleTriggerChange}
                   className="sr-only"
                   aria-label={TRIGGER_LABELS[t]}
                 />
@@ -223,7 +236,7 @@ export function WellnessForm() {
           <textarea
             id="reflection"
             value={reflection}
-            onChange={(e) => setReflection(e.target.value)}
+            onChange={handleReflectionChange}
             maxLength={500}
             rows={3}
             placeholder="What's on your mind?"
@@ -235,7 +248,6 @@ export function WellnessForm() {
           </p>
         </div>
 
-        {/* Error */}
         {error && (
           <p role="alert" className="rounded-md bg-red-50 px-4 py-2 text-sm text-red-700">
             {error}
@@ -252,7 +264,11 @@ export function WellnessForm() {
         </button>
       </form>
 
-      {response && <WellnessResult result={response.result} burnoutLevel={response.burnoutLevel} />}
+      {response && (
+        <div ref={resultRef} tabIndex={-1} className="focus:outline-none">
+          <WellnessResult result={response.result} burnoutLevel={response.burnoutLevel} />
+        </div>
+      )}
 
       <MoodHistory entries={history} />
     </>

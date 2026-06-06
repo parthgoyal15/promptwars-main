@@ -1,3 +1,9 @@
+/**
+ * @module gemini
+ * Server-side Gemini AI service.
+ * The `server-only` import prevents this module from being bundled client-side.
+ * All AI calls are validated with Zod before being returned to the caller.
+ */
 import "server-only";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { GeminiResponseSchema, type GeminiResponse, type WellnessRequest } from "./schemas";
@@ -44,6 +50,11 @@ Respond ONLY with valid JSON — no markdown, no explanation, no code fences:
 }`;
 }
 
+/**
+ * Calls the Gemini API with the student's wellness data and returns a
+ * Zod-validated structured response. Falls back to a static mock response
+ * when no API key is configured (useful for demos and local development).
+ */
 export async function getWellnessSuggestion(input: WellnessRequest): Promise<GeminiResponse> {
   const apiKey = process.env.GEMINI_API_KEY;
 

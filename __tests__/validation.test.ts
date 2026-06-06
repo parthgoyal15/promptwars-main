@@ -6,6 +6,7 @@ import {
   ApiResponseSchema,
 } from "@/lib/schemas";
 import { getBurnoutLevel, sanitizeText, saveEntry, getEntries } from "@/lib/utils";
+import { MOOD_LABELS, TRIGGER_LABELS, BURNOUT_STYLES } from "@/lib/constants";
 import type { WellnessEntry } from "@/lib/schemas";
 
 // ─── Schema Tests ────────────────────────────────────────────────────────────
@@ -217,6 +218,37 @@ describe("ApiResponseSchema", () => {
 });
 
 // ─── Utility Tests ───────────────────────────────────────────────────────────
+
+// ─── Constants Tests ──────────────────────────────────────────────────────────
+
+describe("MOOD_LABELS", () => {
+  it("has a label for every mood", () => {
+    const moods = ["happy", "okay", "sad", "stressed", "overwhelmed"] as const;
+    moods.forEach((m) => expect(MOOD_LABELS[m]).toBeTruthy());
+  });
+});
+
+describe("TRIGGER_LABELS", () => {
+  it("has a label for every trigger", () => {
+    const triggers = [
+      "exams",
+      "results",
+      "family_pressure",
+      "time_management",
+      "competition",
+      "sleep_issues",
+    ] as const;
+    triggers.forEach((t) => expect(TRIGGER_LABELS[t]).toBeTruthy());
+  });
+});
+
+describe("BURNOUT_STYLES", () => {
+  it("has Tailwind classes for each burnout level", () => {
+    (["Low", "Medium", "High"] as const).forEach((level) => {
+      expect(BURNOUT_STYLES[level]).toContain("bg-");
+    });
+  });
+});
 
 describe("getBurnoutLevel", () => {
   it("returns Low for stress 1", () => expect(getBurnoutLevel(1)).toBe("Low"));
